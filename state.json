@@ -1,0 +1,12 @@
+{
+  "pending_task": "",
+  "pending_role_prompt": "",
+  "status": "running",
+  "task": "Build from scratch a complete, working LLM swarm harness in /home/kamil/llm-swarm-harness.\n\nThe harness you write must obey these laws:\n1. No roles are hardcoded anywhere. No agent has a role, title, persona or assigned function by default.\n2. Agents are completely free: each chooses its own actions, tools, collaborators and moment to finish. A role exists ONLY if the human user explicitly prompts it at runtime.\n3. Every agent owns a private, persistent memory that is never shared with other agents.\n4. Coordination happens only through messages and a shared board. There is no leader and no fixed order.\n5. There is one shared task. The run ends when an agent calls finish() with the result.\n6. All issues, TODOs and open questions go into ISSUES.md in the repo.\n7. The harness must be able to use local OpenAI-compatible endpoints supplied via config.\n\nDeliver in the repo: README.md, SPEC.md, ISSUES.md, working Python source, a small test suite, and a git commit. Use your tools freely, talk to each other, and decide among yourselves how to split the work. No role is assigned to you.",
+  "role_prompt": "",
+  "started_at": 1797960642.3265347,
+  "finished_at": null,
+  "result": null,
+  "error": null,
+  "stop_requested": false
+}

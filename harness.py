@@ -7,19 +7,39 @@ Each agent owns a private persistent memory.
 from __future__ import annotations
 
 import functools
+import inspect
 import json
 import os
 import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args, get_origin, get_type_hints
 
 from swarms import Agent, LiteLLM, SelfOrganizingSwarm
 from swarms.structs.self_organize import _counted
 
+import litellm
+
 ROOT = Path(__file__).resolve().parent
 CONFIG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+
+# Strata serves a local GGUF that litellm does not know. Register it so swarms
+# does not silently strip the tools (its capability check consults litellm).
+for _ep in CONFIG["endpoints"]:
+    litellm.model_cost.setdefault(
+        _ep["model"],
+        {
+            "litellm_provider": "openai",
+            "mode": "chat",
+            "supports_function_calling": True,
+            "supports_parallel_function_calling": False,
+            "max_tokens": 262144,
+            "max_input_tokens": 262144,
+            "max_output_tokens": 262136,
+        },
+    )
+
 DELIVERABLE = Path(CONFIG["paths"]["deliverable"])
 EVENTS = Path(CONFIG["paths"]["events"])
 STATE = Path(CONFIG["paths"]["state"])
@@ -29,6 +49,7 @@ for _p in (EVENTS, STATE, MEMROOT, DELIVERABLE):
     _p.parent.mkdir(parents=True, exist_ok=True)
 
 _lock = threading.Lock()
+WRITTEN_FILES: set[str] = set()
 
 
 # --------------------------------------------------------------------------
@@ -149,16 +170,19 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
     def remember(
         text: Annotated[str, "A fact, decision or note to keep in YOUR private memory"],
     ) -> str:
+        """Store a fact or note in YOUR OWN private long-term memory."""
         return memory.add("note", text)
 
     def recall(
         query: Annotated[str, "What you want to recall from your private memory"],
     ) -> str:
+        """Recall your own private memories; never returns another agent's memory."""
         return memory.query(query)
 
     def read_file(
         path: Annotated[str, "Path relative to the repository root"],
     ) -> str:
+        """Read a UTF-8 text file from the repository."""
         p = safe_path(path)
         if not p.exists():
             return f"(missing: {path})"
@@ -168,11 +192,13 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
         path: Annotated[str, "Path relative to the repository root"],
         content: Annotated[str, "Full file content"],
     ) -> str:
+        """Write or overwrite a UTF-8 text file inside the repository."""
         if stop_requested():
             return "RUN CANCELLED by the human operator. Stop working and call finish()."
         p = safe_path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
+        WRITTEN_FILES.add(str(p.relative_to(DELIVERABLE)))
         emit(
             "file_write",
             agent_name,
@@ -184,6 +210,7 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
     def list_files(
         path: Annotated[str, "Directory relative to repo root, default '.'"] = ".",
     ) -> str:
+        """List files and directories in the repository."""
         p = safe_path(path)
         if not p.is_dir():
             return "(not a directory)"
@@ -199,6 +226,7 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
     def run_python(
         code: Annotated[str, "Python source executed with the repository as cwd"],
     ) -> str:
+        """Run Python source with the repository as working directory."""
         if stop_requested():
             return "RUN CANCELLED by the human operator. Stop working and call finish()."
         emit("python", agent_name, code=code[:600])
@@ -218,6 +246,7 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
             str, "git subcommand: status, log, diff, add or commit"
         ],
     ) -> str:
+        """Run a safe git subcommand (status, log, diff, add, commit)."""
         parts = subcommand.strip().split()
         if not parts or parts[0] not in ("status", "log", "diff", "add", "commit"):
             return "not allowed"
@@ -237,6 +266,7 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
         title: Annotated[str, "Short issue title"],
         detail: Annotated[str, "Details or TODO"] = "",
     ) -> str:
+        """Append an issue or TODO to ISSUES.md in the repository."""
         f = DELIVERABLE / "ISSUES.md"
         with _lock:
             old = f.read_text(encoding="utf-8") if f.exists() else "# Issues and TODOs\n\n"
@@ -254,6 +284,7 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
     def finish(
         answer: Annotated[str, "Final answer / summary of what was delivered"],
     ) -> str:
+        """Finish the shared task and submit the final answer."""
         emit("finish", agent_name, answer=answer[:1200])
         return solve(answer)
 
@@ -268,6 +299,56 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
         note_issue,
         finish,
     ]
+
+
+def build_tool_schema(fn) -> dict:
+    """Turn a Python callable into an OpenAI function-calling schema."""
+    try:
+        hints = get_type_hints(fn, include_extras=True)
+    except Exception:
+        hints = {}
+    sig = inspect.signature(fn)
+    props = {}
+    required = []
+    for name, p in sig.parameters.items():
+        if name in ("self", "cls"):
+            continue
+        ann = hints.get(name, p.annotation)
+        desc = ""
+        if get_origin(ann) is Annotated:
+            args = get_args(ann)
+            base = args[0] if args else str
+            if len(args) > 1:
+                desc = str(args[1])
+        else:
+            base = ann
+        if base in (int, "int"):
+            typ = "integer"
+        elif base in (float, "float"):
+            typ = "number"
+        elif base in (bool, "bool"):
+            typ = "boolean"
+        elif base in (list, "list") or get_origin(base) is list:
+            typ = "array"
+        elif base in (dict, "dict") or get_origin(base) is dict:
+            typ = "object"
+        else:
+            typ = "string"
+        props[name] = {"type": typ, "description": desc or name}
+        if p.default is inspect.Parameter.empty:
+            required.append(name)
+    return {
+        "type": "function",
+        "function": {
+            "name": fn.__name__,
+            "description": inspect.getdoc(fn) or fn.__name__,
+            "parameters": {
+                "type": "object",
+                "properties": props,
+                "required": required,
+            },
+        },
+    }
 
 
 def _logged(fn, name: str):
@@ -317,6 +398,7 @@ class FreeSwarm(SelfOrganizingSwarm):
                 lambda answer="", _n=member.name: ep.solve(_n, answer),
             )
         tools = [_counted(_logged(t, member.name), member) for t in tools]
+        schemas = [build_tool_schema(t) for t in tools]
 
         endpoint = self.endpoints[self._idx % len(self.endpoints)]
         self._idx += 1
@@ -331,6 +413,8 @@ class FreeSwarm(SelfOrganizingSwarm):
             max_tokens=cap,
             temperature=CONFIG["limits"]["temperature"],
             drop_params=True,
+            tools_list_dictionary=schemas,
+            tool_choice="auto",
             usage_hook=lambda u, _n=member.name: emit("usage", _n, usage=u),
         )
 
@@ -342,6 +426,7 @@ class FreeSwarm(SelfOrganizingSwarm):
             "role": None,  # swarms defaults to 'worker'; we explicitly remove it
             "llm": llm,
             "long_term_memory": self.memories.get(member.name),
+            "tools_list_dictionary": schemas,
             "max_tokens": cap,
             "temperature": CONFIG["limits"]["temperature"],
         }
@@ -381,6 +466,7 @@ def summarize(result: dict) -> dict:
 
 def run_swarm(task: str, role_prompt: str = "") -> dict:
     emit("run_start", task=task, role_prompt=role_prompt)
+    WRITTEN_FILES.clear()
     set_state(
         status="running",
         task=task,
@@ -422,13 +508,22 @@ def run_swarm(task: str, role_prompt: str = "") -> dict:
         def verifier(answer):
             if stop_requested():
                 return False
+            py_files = list((DELIVERABLE / "src").rglob("*.py"))
             ok = (
                 bool(answer)
-                and len(str(answer).strip()) > 40
+                and len(str(answer).strip()) > 60
                 and (DELIVERABLE / "README.md").exists()
                 and (DELIVERABLE / "ISSUES.md").exists()
+                and len(WRITTEN_FILES) >= 1
+                and len(py_files) >= 1
             )
-            emit("verify", answer=str(answer)[:300], ok=ok)
+            emit(
+                "verify",
+                answer=str(answer)[:300],
+                ok=ok,
+                written=sorted(WRITTEN_FILES),
+                py=len(py_files),
+            )
             return ok
 
         result = swarm.run(

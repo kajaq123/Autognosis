@@ -1,0 +1,3 @@
+{"ts": 1797960582.28, "kind": "note", "text": "Created src/smoke.py containing SMOKE_OK = True as part of the smoke test task."}
+{"ts": 1797960591.585, "kind": "note", "text": "Created src/smoke.py containing SMOKE_OK = True as part of the smoke test task."}
+{"ts": 1797960601.711, "kind": "note", "text": "smoke test note: src/smoke.py created with SMOKE_OK = True"}
