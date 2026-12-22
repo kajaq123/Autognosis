@@ -1,65 +1,66 @@
-# Issues and TODOs — jedno miejsce do sprawdzania
+# Issues and TODOs — single lookup file
 
-> Rój dopisuje tutaj issue, TODO i pytania otwarte.
-> Format: `## [ID] Tytuł` + opis + `Status: open|in-progress|done`.
+> All issues, TODOs and open questions are recorded here.
+> Format: `## [ID] Title` + description + `Status: open|in-progress|done`.
 
-## [I-001] Implementacja rdzenia role-free w `src/`
-Zaimplementowano `src/agent.py`, `src/swarm.py`, `src/main.py`, `src/board.py`,
-`src/tools.py`, `src/llm.py`, `src/memory.py`. Agent domyślnie ma `role=None`;
-rola pojawia się tylko z `--role-prompt` użytkownika.
+## [I-001] Role-free core in `src/`
+Implemented `src/agent.py`, `src/swarm.py`, `src/main.py`, `src/board.py`,
+`src/tools.py`, `src/llm.py`, `src/memory.py`. An agent defaults to `role=None`;
+a role appears only through the user's `--role-prompt`.
 Status: done
 
-## [I-002] Prywatna pamięć per agent
-`PrivateMemory` zapisuje do `<base_dir>/<agent_id>.jsonl`. Żadna metoda nie
-przyjmuje `agent_id` ani `path` — nie ma API do czytania cudzej pamięci.
-Plik jest tworzony w konstruktorze, trwałość między runami zachowana.
+## [I-002] Private memory per agent
+`PrivateMemory` writes to `<base_dir>/<agent_id>.jsonl`. No method accepts
+`agent_id` or `path` — there is no API for reading another agent's memory.
+The file is created on construction; persistence across runs is preserved.
 Status: done
 
-## [I-003] Koordynacja bez lidera
-Wiadomości + append-only tablica (`Board`, `seq` monotoniczny). Brak lidera
-i stałej kolejności. W pierwszym runie odnotowano 23 wiadomości i 21 broadcastów.
+## [I-003] Leaderless coordination
+Messages plus an append-only `Board` with monotonic `seq`. No leader and no
+fixed order. The first run recorded 23 messages and 21 broadcasts.
 Status: done
 
-## [I-004] Role tylko od użytkownika
-`role_prompt` z zewnątrz jako jedyny wyjątek (`Agent.role_prompt`). Testy
-`test_no_hardcoded_role_or_persona_in_source` i `test_agent_role_is_none_by_default`
-przechodzą. Role nie są zapisywane jako stała tożsamość agenta.
+## [I-004] Roles only from the user
+`role_prompt` from outside is the only exception (`Agent.role_prompt`).
+`test_no_hardcoded_role_or_persona_in_source` and
+`test_agent_role_is_none_by_default` pass. Roles are not persisted as a
+permanent agent identity.
 Status: done
 
-## [I-005] Endpointy i klucz z configu
-`config.example.json` + `src/llm.py`: `base_url`/`model` z pliku, klucz z
-zmiennej środowiskowej w runtime, nigdy z dysku i nigdy w logach.
+## [I-005] Endpoints and key from config
+`config.example.json` + `src/llm.py`: `base_url`/`model` from the file, key from
+an environment variable at runtime, never from disk and never logged.
 Status: done
 
-## [I-006] Testy
-`python3 -m pytest -q` → **63 passed**. Pokrycie: brak ról, izolacja pamięci,
-`finish()`, sandbox ścieżek, wiadomości, tablica, config, klucz.
+## [I-006] Tests
+`python3 -m pytest -q` → **63 passed**. Covers: no roles, memory isolation,
+`finish()`, path sandbox, messages, board, config, key handling.
 Status: done
 
-## [I-007] Porównanie z single-agentem
-Nadal nie zmierzono, czy 4-agentowy przebieg bije jednego agenta na tym samym
-zadaniu. Potrzebny baseline (analog ADR-003 w starym projekcie).
+## [I-007] Compare against a single agent
+Still unmeasured: does a 4-agent run beat one agent on the same task?
+A baseline is needed (analogous to ADR-003 in the older project).
 Status: open
 
-## [I-008] Podłączenie konta GitHub
-Repo jest lokalne na z440 (`/home/kamil/llm-swarm-harness`). Użytkownik podłączy
-konto później — dodać remote bez zmiany historii commitów.
+## [I-008] Link the GitHub account
+The repo is local on z440 (`/home/kamil/llm-swarm-harness`). The user will link
+the account later — add a remote without rewriting commit history.
 Status: open
 
-## [I-009] Monitor webowy harnessu
-Harness docelowy ma własny CLI (`python3 -m src.main`). Oddzielny monitor
-webowy roju działa na `http://192.168.188.45:8777` (orchestrator w `~/free-swarm`).
+## [I-009] Web monitor
+The harness itself has a CLI (`python3 -m src.main`). The separate swarm monitor
+runs at `http://192.168.188.45:8777` (orchestrator in `~/free-swarm`).
 Status: done
 
 ---
 
-## Log runów (fakty z `events.jsonl`)
+## Run log (facts from `events.jsonl`)
 
-| Run | Czas | Wynik | Co się stało |
+| Run | Duration | Result | What happened |
 |---|---|---|---|
-| 1 | 1642 s | `success=false` (timeout 1500 s) | 4 agenty na GPU0+GPU1, 150 tool calli, 20 zapisów plików, 16 uruchomień Python, 23 wiadomości. Powstały moduły `src/*.py` i testy. Nie zdążono skomitować. |
-| 2 | 510 s | `success=true` | 4 agenty, 96 tool calli. Naprawiono 4 błędy, 63/63 testów przechodzi, commit `83f3e7e`. |
+| 1 | 1642 s | `success=false` (1500 s timeout) | 4 agents on GPU0+GPU1, 150 tool calls, 20 file writes, 16 Python runs, 23 messages. Produced `src/*.py` modules and tests. Did not commit in time. |
+| 2 | 510 s | `success=true` | 4 agents, 96 tool calls. Fixed 4 defects, 63/63 tests pass, commit `83f3e7e`. |
 
-**Weryfikacja niezależna (po runie 2):** `python3 -m pytest -q` → 63 passed;
+**Independent verification (after run 2):** `python3 -m pytest -q` → 63 passed;
 `python3 -m src.main "verify the harness works offline" --dry-run` → `RESULT: fake answer from agent_0`, rc=0;
-`git status --short` → pusto.
+`git status --short` → clean.

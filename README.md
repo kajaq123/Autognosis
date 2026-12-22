@@ -1,30 +1,38 @@
 # LLM Swarm Harness (role-free)
 
-> Status: SZKIC — implementacja tworzona przez 4-agentowy rój.
-> Repo lokalne na z440. Konto GitHub zostanie podłączone później.
+> Local repo on z440. The GitHub account will be linked later.
 
-Cel: harness dla roju LLM, w którym **żaden agent nie ma roli, persony, stanowiska
-ani przypisanej funkcji**, dopóki użytkownik nie zada jej jawnie w prompcie.
+Goal: a swarm harness in which **no agent has a role, persona, title or assigned
+function by default**. A role exists only when the human explicitly supplies one
+at runtime.
 
-## Prawa (nienegocjalne)
+## Non-negotiable laws
 
-1. Brak hardkodowanych ról. `role=None` dla każdego agenta.
-2. Pełna wolność agentów: sami wybierają działania, narzędzia, rozmówców i koniec pracy.
-3. Rola istnieje tylko wtedy, gdy użytkownik jawnie ją poda w `role_prompt`.
-4. Każdy agent ma **własną, trwałą pamięć**, nie dzieloną z innymi.
-5. Koordynacja wyłącznie przez wiadomości i wspólną tablicę; brak lidera i stałej kolejności.
-6. Jedno wspólne zadanie; koniec następuje przez wywołanie `finish()`.
-7. Endpointy OpenAI-compatible (lokalne Strata) konfigurowane z pliku, nie na sztywno.
+1. No hardcoded roles. `role=None` for every agent.
+2. Agents are completely free: they choose their own actions, tools, collaborators
+   and when to finish.
+3. A role exists only if the user explicitly passes it via `role_prompt`.
+4. Every agent owns a private, persistent memory that is never shared.
+5. Coordination happens only through messages and a shared board; no leader,
+   no fixed order.
+6. One shared task; the run ends when an agent calls `finish()`.
+7. OpenAI-compatible endpoints are supplied via config, never hardcoded.
 
-## Struktura (do uzupełnienia przez rój)
+## Structure
 
-- `src/` — kod
-- `tests/` — testy
-- `SPEC.md` — specyfikacja architektury
-- `ISSUES.md` — **wszystkie** issue, TODO i pytania otwarte
+- `src/` — implementation
+- `tests/` — test suite
+- `SPEC.md` — architecture specification
+- `ISSUES.md` — **single lookup file** for all issues, TODOs and open questions
 
-## Uruchomienie (do uzupełnienia)
+## Run
 
 ```bash
-python3 -m src.main
+python3 -m src.main "your shared task" --config config.json
+python3 -m src.main "offline check" --dry-run --agents 4
+python3 -m pytest -q
 ```
+
+Optional: `--role-prompt "your explicit role"` (the only way a role is injected).
+
+Verified on z440: 63 tests pass, dry-run exits 0.
