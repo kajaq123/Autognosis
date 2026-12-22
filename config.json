@@ -1,0 +1,26 @@
+{
+  "endpoints": [
+    {
+      "name": "strata-49970",
+      "base_url": "http://127.0.0.1:49970/v1",
+      "model": "qwen4-35b-a3b-ud-iq4_xs",
+      "api_key_env": "SWARM_RUN_KEY",
+      "timeout": 120,
+      "max_tokens": 2048,
+      "temperature": 0.35
+    },
+    {
+      "name": "strata-49971",
+      "base_url": "http://127.0.0.1:49971/v1",
+      "model": "qwen4-35b-a3b-ud-iq4_xs",
+      "api_key_env": "SWARM_RUN_KEY",
+      "timeout": 120,
+      "max_tokens": 2048,
+      "temperature": 0.35
+    }
+  ],
+  "agents": 4,
+  "max_steps": 12,
+  "timeout_s": 300,
+  "key_command": "~/.local/bin/strata launch --show-key --preset qwen4-ud-iq4xs-256k"
+}

@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Swarm Harness - Dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --yellow: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    background: var(--bg); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+  }
+  h1 { font-size: 18px; margin: 0 0 4px 0; color: var(--accent); }
+  h2 { font-size: 14px; margin: 0 0 8px 0; color: var(--accent); }
+  .subtitle { color: var(--muted); margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: 380px 1fr; gap: 16px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 8px; padding: 14px; margin-bottom: 16px;
+  }
+  label { display: block; margin: 8px 0 2px; color: var(--muted); }
+  input[type="text"], input[type="number"], textarea {
+    width: 100%; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font-family: inherit; font-size: 13px;
+  }
+  textarea { resize: vertical; min-height: 54px; }
+  .row { display: flex; gap: 8px; }
+  .row > div { flex: 1; }
+  .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  button {
+    padding: 8px 18px; border-radius: 6px; border: 1px solid var(--border);
+    background: #21262d; color: var(--text); cursor: pointer;
+    font-family: inherit; font-size: 13px; margin-top: 12px; margin-right: 8px;
+  }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  #runBtn { background: #1f6feb33; border-color: #1f6feb; }
+  #stopBtn { background: #da363333; border-color: #da3633; }
+  .status-badge {
+    display: inline-block; padding: 3px 12px; border-radius: 12px;
+    font-weight: bold; text-transform: uppercase; font-size: 12px;
+  }
+  .status-idle { background: #30363d; color: var(--muted); }
+  .status-running { background: #1f6feb33; color: var(--accent); }
+  .status-finished { background: #23863633; color: var(--green); }
+  .status-stopped { background: #d2992233; color: var(--yellow); }
+  .status-error { background: #da363333; color: var(--red); }
+  .kv { color: var(--muted); margin: 4px 0; }
+  .kv b { color: var(--text); }
+  .answer-box {
+    background: var(--bg); border: 1px solid var(--green);
+    border-radius: 6px; padding: 10px; margin-top: 8px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .scroll { max-height: 300px; overflow-y: auto; }
+  .event, .board-entry, .mem-entry {
+    border-bottom: 1px solid var(--border); padding: 4px 0;
+    word-break: break-word;
+  }
+  .event .kind { color: var(--accent); font-weight: bold; }
+  .event .ts, .board-entry .ts { color: var(--muted); font-size: 11px; }
+  .board-entry .author { color: var(--yellow); font-weight: bold; }
+  .mem-entry .agent { color: var(--green); font-weight: bold; }
+  .files-list { columns: 3; column-gap: 16px; }
+  .files-list div { break-inside: avoid; color: var(--muted); }
+  .endpoint { padding: 6px 0; border-bottom: 1px solid var(--border); }
+  .ok { color: var(--green); }
+  .fail { color: var(--red); }
+  .muted { color: var(--muted); }
+  .agent-mem-block { margin-bottom: 10px; }
+  .agent-mem-block h3 { font-size: 12px; margin: 0 0 4px 0; color: var(--green); }
+</style>
+</head>
+<body>
+<h1>LLM Swarm Harness - Dashboard</h1>
+<div class="subtitle">Leaderless multi-agent swarm control panel (reuses the harness in src/)</div>
+
+<div class="grid">
+  <div>
+    <div class="panel">
+      <h2>Start a Run</h2>
+      <label for="task">Task (the one shared task)</label>
+      <textarea id="task" placeholder="Describe the single shared task for the swarm..."></textarea>
+      <div class="row">
+        <div>
+          <label for="agents">Number of agents</label>
+          <input type="number" id="agents" min="1" max="16" value="4">
+        </div>
+        <div>
+          <label for="maxSteps">Max steps</label>
+          <input type="number" id="maxSteps" min="1" max="200" value="12">
+        </div>
+        <div>
+          <label for="timeoutS">Timeout (seconds)</label>
+          <input type="number" id="timeoutS" min="1" max="3600" value="300">
+        </div>
+      </div>
+      <label for="rolePrompt">Role prompt (optional - only a user-supplied role is used)</label>
+      <input type="text" id="rolePrompt" placeholder="Leave empty: agents have no role">
+      <div class="checkbox-row">
+        <input type="checkbox" id="dryRun">
+        <label for="dryRun" style="margin:0">Dry run (offline fake LLM, no network)</label>
+      </div>
+      <button id="runBtn">Run</button>
+      <button id="stopBtn" disabled>Stop</button>
+      <div id="runMsg" class="kv"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Run Status</h2>
+      <div>Status: <span id="statusBadge" class="status-badge status-idle">idle</span></div>
+      <div class="kv">Task: <b id="curTask">-</b></div>
+      <div class="kv">Agents: <b id="curAgents">-</b> &nbsp; Max steps: <b id="curSteps">-</b> &nbsp; Timeout: <b id="curTimeout">-</b>s</div>
+      <div class="kv">Mode: <b id="curMode">-</b></div>
+      <div class="kv">Started: <b id="curStarted">-</b> &nbsp; Ended: <b id="curEnded">-</b></div>
+      <div class="kv" id="curError"></div>
+      <div class="kv">Final answer:</div>
+      <div class="answer-box" id="finalAnswer">(no answer yet)</div>
+    </div>
+
+    <div class="panel">
+      <h2>Endpoint Health</h2>
+      <div id="endpoints" class="muted">Loading...</div>
+    </div>
+  </div>
+
+  <div>
+    <div class="panel">
+      <h2>Live Events</h2>
+      <div id="events" class="scroll muted">No events yet.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Shared Board</h2>
+      <div id="board" class="scroll muted">Board is empty.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Agent Private Memories</h2>
+      <div id="memories" class="scroll muted">No memories yet.</div>
+    </div>
+
+    <div class="panel">
+      <h2>Repository Files</h2>
+      <div id="files" class="files-list muted">Loading...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function fmtTs(ts) {
+  if (!ts) return "-";
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString();
+}
+
+async function fetchJSON(url, opts) {
+  const resp = await fetch(url, opts);
+  return { status: resp.status, body: await resp.json() };
+}
+
+async function startRun() {
+  const task = $("task").value.trim();
+  if (!task) { $("runMsg").textContent = "Please enter a task."; return; }
+  $("runBtn").disabled = true;
+  const payload = {
+    task: task,
+    agents: parseInt($("agents").value, 10) || null,
+    max_steps: parseInt($("maxSteps").value, 10) || null,
+    timeout_s: parseInt($("timeoutS").value, 10) || null,
+    role_prompt: $("rolePrompt").value.trim() || null,
+    dry_run: $("dryRun").checked
+  };
+  try {
+    const { status, body } = await fetchJSON("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    $("runMsg").textContent = body.ok ? "Run started." : ("Error: " + (body.error || "failed"));
+  } catch (e) {
+    $("runMsg").textContent = "Error: " + e;
+  }
+  refresh();
+}
+
+async function stopRun() {
+  $("stopBtn").disabled = true;
+  try {
+    const { body } = await fetchJSON("/api/stop", { method: "POST" });
+    $("runMsg").textContent = body.ok ? "Stop requested (cooperative)." : ("Error: " + (body.error || "failed"));
+  } catch (e) {
+    $("runMsg").textContent = "Error: " + e;
+  }
+  refresh();
+}
+
+function renderState(s) {
+  const badge = $("statusBadge");
+  badge.textContent = s.status;
+  badge.className = "status-badge status-" + s.status;
+  $("curTask").textContent = s.task || "-";
+  $("curAgents").textContent = s.n_agents || "-";
+  $("curSteps").textContent = s.max_steps || "-";
+  $("curTimeout").textContent = s.timeout_s || "-";
+  $("curMode").textContent = s.dry_run ? "Dry run (offline)" : "Live endpoints";
+  $("curStarted").textContent = fmtTs(s.started_at);
+  $("curEnded").textContent = fmtTs(s.ended_at);
+  $("curError").textContent = s.error ? ("Error: " + s.error) : "";
+  $("finalAnswer").textContent = s.result || "(no answer yet)";
+  $("runBtn").disabled = (s.status === "running");
+  $("stopBtn").disabled = (s.status !== "running");
+
+  // Events
+  const ev = $("events");
+  if (!s.events || !s.events.length) {
+    ev.textContent = "No events yet.";
+  } else {
+    ev.innerHTML = s.events.slice().reverse().map(e =>
+      `<div class="event"><span class="ts">${fmtTs(e.ts)}</span> ` +
+      `<span class="kind">${esc(e.kind)}</span> ` +
+      (e.agent ? `(${esc(e.agent)}) ` : "") +
+      esc(JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["ts","kind","agent"].includes(k))))) +
+      `</div>`).join("");
+  }
+
+  // Board
+  const bd = $("board");
+  if (!s.board || !s.board.length) {
+    bd.textContent = "Board is empty.";
+  } else {
+    bd.innerHTML = s.board.slice().reverse().map(e =>
+      `<div class="board-entry"><span class="ts">#${e.seq} ${fmtTs(e.ts)}</span> ` +
+      `<span class="author">${esc(e.author)}</span>: ${esc(e.text)}</div>`).join("");
+  }
+
+  // Memories
+  const mem = $("memories");
+  const keys = Object.keys(s.agent_memories || {});
+  if (!keys.length) {
+    mem.textContent = "No memories yet.";
+  } else {
+    mem.innerHTML = keys.map(k => {
+      const entries = s.agent_memories[k];
+      const body = entries.length
+        ? entries.map(t => `<div class="mem-entry">${esc(t)}</div>`).join("")
+        : `<div class="mem-entry muted">(empty)</div>`;
+      return `<div class="agent-mem-block"><h3>${esc(k)}</h3>${body}</div>`;
+    }).join("");
+  }
+
+  // Files
+  $("files").innerHTML = (s.files || []).map(f => `<div>${esc(f)}</div>`).join("");
+}
+
+async function loadEndpoints() {
+  const el = $("endpoints");
+  try {
+    const { body } = await fetchJSON("/api/endpoints");
+    if (!body.ok) { el.innerHTML = `<span class="fail">Error: ${esc(body.error)}</span>`; return; }
+    el.innerHTML = body.endpoints.map(e => {
+      const cls = e.ok ? "ok" : "fail";
+      const detail = e.ok
+        ? `HTTP ${e.status}, models: ${esc((e.models || []).join(", "))}`
+        : esc(e.error || "unreachable");
+      return `<div class="endpoint"><b>${esc(e.name)}</b><br>` +
+             `<span class="muted">${esc(e.url)}</span><br>` +
+             `<span class="${cls}">${e.ok ? "OK" : "DOWN"}</span> ` +
+             `<span class="muted">${detail}</span></div>`;
+    }).join("");
+  } catch (e) {
+    el.innerHTML = `<span class="fail">Failed to load: ${esc(e)}</span>`;
+  }
+}
+
+async function refresh() {
+  try {
+    const { body } = await fetchJSON("/api/state");
+    renderState(body);
+  } catch (e) {
+    $("statusBadge").textContent = "offline";
+    $("statusBadge").className = "status-badge status-error";
+  }
+}
+
+$("runBtn").addEventListener("click", startRun);
+$("stopBtn").addEventListener("click", stopRun);
+
+refresh();
+loadEndpoints();
+setInterval(refresh, 2000);
+setInterval(loadEndpoints, 15000);
+</script>
+</body>
+</html>
