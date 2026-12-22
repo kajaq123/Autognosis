@@ -1,5 +1,5 @@
 #!/bin/bash
-# Uruchom monitor roju na z440:  bash ~/free-swarm/start.sh
+# Start the swarm monitor on z440:  bash ~/free-swarm/start.sh
 set -e
 cd /home/kamil/free-swarm
 . .venv/bin/activate

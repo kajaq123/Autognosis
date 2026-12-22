@@ -354,7 +354,9 @@ def build_tool_schema(fn) -> dict:
 def _logged(fn, name: str):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        emit("tool_call", name, tool=fn.__name__, args=str(args)[:500])
+        parts = [str(a)[:300] for a in args]
+        parts += [f"{k}={str(v)[:300]}" for k, v in kwargs.items()]
+        emit("tool_call", name, tool=fn.__name__, args=" ".join(parts)[:700])
         return fn(*args, **kwargs)
 
     return wrapper

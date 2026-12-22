@@ -1,45 +1,45 @@
-# Specyfikacja — role-free LLM swarm harness
+# Specification — role-free LLM swarm harness
 
-## 1. Model agenta
+## 1. Agent model
 
-Agent to proces posiadający:
+An agent is a process that owns:
 
-- `id` — tożsamość, **nie** rola,
-- prywatną pamięć (własny magazyn, niedostępny dla innych agentów),
-- zestaw narzędzi (wybieranych przez agenta, nie narzuconych jako „funkcja"),
-- wiadomości (jedyny kanał koordynacji).
+- `id` — an identity, **not** a role,
+- private memory (its own store, unreachable by other agents),
+- a tool set (chosen by the agent, not imposed as a "function"),
+- messages (the only coordination channel).
 
-Agent **nie ma** pola `role` ustawionego przez kod. Domyślnie `role = None`.
-Jeśli użytkownik poda `role_prompt`, wartość jest wstrzykiwana do promptu jako
-jedyny dopuszczalny wyjątek i znika po zakończeniu runu.
+An agent has **no** role set by code. The default is `role = None`.
+If the user supplies `role_prompt`, that value is injected into the prompt as
+the only allowed exception and disappears when the run ends.
 
-## 2. Topologia
+## 2. Topology
 
-Brak lidera, brak orchestratora, brak stałej kolejności. Agenci sami decydują,
-kogo zapytać i kiedy odpowiedzieć. Koniec runu: `finish(answer)`.
+No leader, no orchestrator, no fixed order. Agents decide for themselves whom
+to ask and when to answer. The run ends with `finish(answer)`.
 
-## 3. Pamięć
+## 3. Memory
 
-`memory/<agent_id>.jsonl`, dopisywanie w trybie append. Agent ma narzędzia
-`remember()` i `recall()` działające **wyłącznie** na jego własnym pliku.
-Żadne narzędzie nie czyta pamięci innego agenta.
+`memory/<agent_id>.jsonl`, append-only. The agent has `remember()` and `recall()`
+tools that operate **only** on its own file. No tool reads another agent's memory.
 
-## 4. Endpointy
+## 4. Endpoints
 
-Konfiguracja z `config.json` (base_url, model, klucz). Klucz pobierany w runtime,
-nigdy zapisywany na dysk. Wsparcie dla wielu endpointów i rozdzielania agentów.
+Configuration comes from `config.json` (base_url, model, key). The key is
+resolved at runtime and never written to disk. Multiple endpoints and
+per-agent distribution are supported.
 
-## 5. Bezpieczeństwo
+## 5. Safety
 
-- Ścieżki narzędzi plikowych ograniczone do katalogu repo.
-- Klucz API nie logowany.
-- Budżet tokenów i limit czasu runu.
+- File tool paths are confined to the repository directory.
+- API keys are never logged.
+- Token budget and run timeout are enforced.
 
-## 6. Obserwowalność
+## 6. Observability
 
-Strumień zdarzeń (`events.jsonl`) z każdym wywołaniem narzędzia, wiadomością,
-zmianą pliku i zakończeniem. Monitor webowy czyta ten strumień.
+An event stream (`events.jsonl`) records every tool call, message, file change
+and run termination. The web monitor reads that stream.
 
-## 7. Otwarte decyzje
+## 7. Open decisions
 
-Zob. `ISSUES.md`. Rój sam dopisuje tam nowe pozycje i statusy.
+See `ISSUES.md`. The swarm appends new entries and statuses there itself.

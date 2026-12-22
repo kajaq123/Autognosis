@@ -17,7 +17,7 @@
   "ui": { "host": "0.0.0.0", "port": 8777 },
   "limits": {
     "max_tokens_per_agent": 6000,
-    "timeout_s": 1500,
+    "timeout_s": 900,
     "max_loops_per_wake": 40,
     "temperature": 0.35
   },
