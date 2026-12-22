@@ -64,3 +64,35 @@ Status: done
 **Independent verification (after run 2):** `python3 -m pytest -q` → 63 passed;
 `python3 -m src.main "verify the harness works offline" --dry-run` → `RESULT: fake answer from agent_0`, rc=0;
 `git status --short` → clean.
+
+## I-010: Swarm ignores llm_factory; client wiring duplicated in main.py/webui.py
+
+Swarm.__init__ accepts llm_factory but never uses it; run() requires agent.client to be pre-attached. Both main.py and webui.py duplicate the wiring loop. Fix: lazily create/cache clients via llm_factory(agent) inside run(). Assigned to agent_15 (in-progress).
+
+## I-011: Stateless agent steps — no conversation history
+
+Every _step() rebuilds the prompt from scratch; an agent cannot build on its previous replies or see its own last tool result. Only private memory persists. Fix: per-agent conversation history with a length cap. Assigned to agent_15 (in-progress).
+
+## I-012: webui.py api_stop has dead code and duplicated run loop
+
+api_stop contains a dead line referencing undefined `thread_state_holder` (guarded by `if False`), and CooperativeSwarm duplicates Swarm.run() entirely. Cleanup: remove dead line; reduce CooperativeSwarm to a minimal stop-flag hook once Swarm.run() supports it (coordinate with agent_15's lazy-client change).
+
+## I-013: No run summary / final-state observability beyond events.jsonl
+
+When a run ends (finish or budget), nothing concise is recorded about what was accomplished. Idea: a `run_summary` tool any agent may call before finish() to post a structured summary to the board + emit a `run_summary` event; webui can surface it. Being implemented by me this iteration.
+
+## I-010: Swarm.run() ignores llm_factory; requires pre-attached agent.client
+
+Swarm.__init__ accepts llm_factory but never uses it; run() only acts on agents that already have .client set. main.py and webui.py both duplicate the wiring (zip + llm_factory calls). Fix: run() should lazily create/cache clients via llm_factory(agent). Assigned to agent_15. Status: open
+
+## I-011: webui.py api_stop contains dead code
+
+api_stop has a dead line `swarm = getattr(thread_state_holder, "swarm", None) if False else None` referencing an undefined name in a dead branch, plus a module-global _current_swarm that is never assigned — so /api/stop never actually sets the stop flag. Fix: store the running Swarm on STATE and set its stop flag; ideally dedupe by giving Swarm.run() an optional stop_event. Assigned to me. Status: open
+
+## I-012: No per-agent conversation history; unbounded memory injection
+
+Swarm._step builds messages from scratch every turn: system prompt + task + full memory + inbox + tool schemas. No conversation history, so an agent cannot build on its previous replies; only private memory persists. Also memory.all() injects the ENTIRE memory every step (grows unboundedly). Assigned to agent_15 (history) — memory truncation/cap is a related follow-up. Status: open
+
+## I-013: src/main.py ignores config key_command; CLI runs 401 without manual env
+
+config.json has a "key_command" used by webui.py to fetch the API key at runtime, but src/main.py never uses it — a CLI run fails with 401 unless SWARM_RUN_KEY is exported manually. Options: (a) document `export SWARM_RUN_KEY=$(...)`, (b) add --key-command support to src/main.py. Not yet assigned. Status: open

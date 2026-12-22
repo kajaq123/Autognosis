@@ -89,24 +89,40 @@ class Swarm:
         Shared Board instance.
     llm_factory:
         Callable ``llm_factory(agent) -> client`` where client has
-        ``.chat(messages) -> str``.
+        ``.chat(messages) -> str``. Clients are created lazily on an
+        agent's first turn and cached on the agent (``agent.client``);
+        a pre-attached ``agent.client`` is always honoured as-is.
     max_steps / timeout_s:
         Budget limits (SPEC §5).
     repo_root:
         Sandbox root for file tools.
+    stop_event:
+        Optional cooperative stop signal. When set, the run loop stops
+        after the current step and ends with reason ``"stopped"``.
+    history_max_messages:
+        Cap on the per-agent conversation history (user+assistant turns,
+        excluding the system prompt, memory and inbox context). Prevents
+        unbounded prompt growth across a long run. ``0`` disables history.
     """
 
     def __init__(self, task: str, agents: List[Agent], board: Board,
                  llm_factory, max_steps: int = 40, timeout_s: int = 600,
-                 repo_root: str = ".", events_path: str = "events.jsonl"):
+                 repo_root: str = ".", events_path: str = "events.jsonl",
+                 stop_event: Optional[threading.Event] = None,
+                 history_max_messages: int = 12):
         self.task = task
         self.agents = list(agents)
         self.board = board
         self.max_steps = max_steps
         self.timeout_s = timeout_s
         self.repo_root = repo_root
+        self.llm_factory = llm_factory
+        self.history_max_messages = history_max_messages
+        self.stop_event = stop_event if stop_event is not None else threading.Event()
         self.bus = MessageBus(self.agents)
         self.events = EventBus(events_path)
+        # Per-agent conversation history: agent.id -> list of messages.
+        self._history: Dict[str, List[Dict[str, str]]] = {}
 
         # finish() wiring: threading.Event + result holder (per tools.py).
         self._finish_event = threading.Event()
@@ -135,12 +151,35 @@ class Swarm:
     def finished_by(self) -> Optional[str]:
         return self._result_holder.get("finished_by")
 
+    # -- clients and history ---------------------------------------------
+
+    def _client_for(self, agent: Agent):
+        """Return the agent's client, creating it lazily via llm_factory."""
+        client = getattr(agent, "client", None)
+        if client is not None:
+            return client
+        if self.llm_factory is None:
+            return None
+        client = self.llm_factory(agent)
+        agent.client = client
+        return client
+
+    def _history_for(self, agent: Agent) -> List[Dict[str, str]]:
+        return self._history.setdefault(agent.id, [])
+
+    def _append_history(self, agent: Agent, user_msg: str, reply: str) -> None:
+        hist = self._history_for(agent)
+        hist.append({"role": "user", "content": user_msg})
+        hist.append({"role": "assistant", "content": reply})
+        # Cap: keep the most recent N messages (user+assistant pairs).
+        if self.history_max_messages > 0 and len(hist) > self.history_max_messages:
+            del hist[:len(hist) - self.history_max_messages]
+
     # -- one agent step ---------------------------------------------------
 
-    def _step(self, agent: Agent, client) -> None:
+    def _step(self, agent: Agent, client, step: int = 0) -> None:
         messages: List[Dict[str, str]] = [
             {"role": "system", "content": agent.system_prompt()},
-            {"role": "user", "content": f"Shared task: {self.task}"},
         ]
 
         # Private memory context (only THIS agent's memory).
@@ -150,6 +189,9 @@ class Swarm:
                 messages.append({"role": "system", "content":
                                  "Your private memory:\n" +
                                  "\n".join(f"- {m}" for m in recalled)})
+
+        # Conversation history from previous turns of THIS run (capped).
+        messages.extend(self._history_for(agent))
 
         # Inbox (the only coordination channel besides the board).
         inbox = self.bus.read(agent.id)
@@ -167,32 +209,41 @@ class Swarm:
                          "You may also reply with plain text (no action). "
                          "You choose when to call finish."})
 
-        self.events.emit("llm_request", agent=agent.id,
+        self.events.emit("llm_request", agent=agent.id, step=step,
                          n_messages=len(messages))
         try:
             reply = client.chat(messages)
         except Exception as exc:  # endpoint down: agent simply skips its turn
-            self.events.emit("llm_error", agent=agent.id, error=str(exc))
+            self.events.emit("llm_error", agent=agent.id, step=step,
+                             error=str(exc))
             return
-        self.events.emit("llm_response", agent=agent.id, reply=reply)
+        self.events.emit("llm_response", agent=agent.id, step=step, reply=reply)
+
+        # Record the exchange in history (the shared task rides on the
+        # first user turn so the agent keeps the task in context).
+        user_content = messages[1]["content"] if len(messages) > 1 else self.task
+        if not self._history_for(agent):
+            user_content = f"Shared task: {self.task}\n\n{user_content}"
+        self._append_history(agent, user_content, reply)
 
         action = parse_action(reply)
         if action is None:
-            self.events.emit("no_action", agent=agent.id)
+            self.events.emit("no_action", agent=agent.id, step=step)
             return
 
         name, args = action["tool"], action["args"]
-        self.events.emit("tool_call", agent=agent.id, tool=name, args=args)
+        self.events.emit("tool_call", agent=agent.id, step=step,
+                         tool=name, args=args)
         try:
             agent.tools.call(name, **args)
         except Exception as exc:
-            self.events.emit("tool_error", agent=agent.id, tool=name,
-                             error=str(exc))
+            self.events.emit("tool_error", agent=agent.id, step=step,
+                             tool=name, error=str(exc))
 
     # -- run loop ---------------------------------------------------------
 
     def run(self) -> str:
-        """Run until an agent finishes, budget exhausted, or timeout."""
+        """Run until an agent finishes, budget exhausted, timeout or stop."""
         self.events.emit("run_start", task=self.task,
                          agents=[a.id for a in self.agents])
         deadline = time.time() + self.timeout_s
@@ -200,20 +251,24 @@ class Swarm:
         for step in range(self.max_steps):
             if self._finish_event.is_set():
                 break
+            if self.stop_event.is_set():
+                self.events.emit("stop_requested", step=step)
+                break
             if time.time() > deadline:
                 self.events.emit("timeout", step=step)
                 break
             agent = self.agents[cursor % len(self.agents)]
             cursor += 1
-            client = getattr(agent, "client", None)
+            client = self._client_for(agent)
             if client is None:
-                self.events.emit("no_client", agent=agent.id)
+                self.events.emit("no_client", agent=agent.id, step=step)
                 continue
-            self._step(agent, client)
+            self._step(agent, client, step=step)
 
         if self._finish_event.is_set():
             self.events.emit("run_end", reason="finish",
                              finished_by=self.finished_by)
             return self.result or ""
-        self.events.emit("run_end", reason="budget_exhausted")
+        reason = "stopped" if self.stop_event.is_set() else "budget_exhausted"
+        self.events.emit("run_end", reason=reason)
         return ""
