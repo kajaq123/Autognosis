@@ -23,6 +23,8 @@ import litellm
 
 ROOT = Path(__file__).resolve().parent
 CONFIG = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+EVOLUTION = CONFIG.get("evolution", {})
+PRODUCTION = Path(EVOLUTION.get("production_path", "/home/kamil/llm-swarm-harness")).resolve()
 
 # Strata serves a local GGUF that litellm does not know. Register it so swarms
 # does not silently strip the tools (its capability check consults litellm).
@@ -229,6 +231,12 @@ def make_tools(agent_name: str, solve, memory: AgentMemory) -> list:
         """Run Python source with the repository as working directory."""
         if stop_requested():
             return "RUN CANCELLED by the human operator. Stop working and call finish()."
+        prod = str(PRODUCTION)
+        blocked = ["sudo", "pkexec", prod + "/", prod + "'", prod + '"',
+                   "~/llm-swarm-harness'", '~/llm-swarm-harness"']
+        if any(marker.lower() in code.lower() for marker in blocked):
+            emit("blocked", agent_name, code=code[:200])
+            return "BLOCKED: privilege escalation and writes to the production repo are not allowed. Work only in the lab worktree."
         emit("python", agent_name, code=code[:600])
         r = subprocess.run(
             ["python3", "-c", code],
@@ -498,6 +506,7 @@ def run_swarm(task: str, role_prompt: str = "") -> dict:
             max_loops_per_wake=CONFIG["limits"]["max_loops_per_wake"],
             timeout=CONFIG["limits"]["timeout_s"],
             stop_on_success=True,
+            seed=EVOLUTION.get("seed"),
             key=key,
             endpoints=CONFIG["endpoints"],
             memories=memories,

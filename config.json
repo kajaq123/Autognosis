@@ -14,6 +14,14 @@
   ],
   "key_command": "~/.local/bin/strata launch --show-key --preset qwen4-ud-iq4xs-256k",
   "num_agents": 4,
+  "evolution": {
+    "enabled": true,
+    "seed": 42,
+    "production_path": "/home/kamil/llm-swarm-harness",
+    "block_sudo": true,
+    "lab_path": "/home/kamil/llm-swarm-harness-lab",
+    "lab_branch": "lab/evolution"
+  },
   "ui": { "host": "0.0.0.0", "port": 8777 },
   "limits": {
     "max_tokens_per_agent": 6000,
@@ -22,7 +30,7 @@
     "temperature": 0.35
   },
   "paths": {
-    "deliverable": "/home/kamil/llm-swarm-harness",
+    "deliverable": "/home/kamil/llm-swarm-harness-lab",
     "events": "/home/kamil/free-swarm/events.jsonl",
     "state": "/home/kamil/free-swarm/state.json",
     "memory": "/home/kamil/free-swarm/memory"
