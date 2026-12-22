@@ -1,0 +1,31 @@
+{
+  "server_ip": "192.168.188.45",
+  "endpoints": [
+    {
+      "name": "gpu0-49970",
+      "base_url": "http://127.0.0.1:49970/v1",
+      "model": "openai/qwen4-35b-a3b-ud-iq4_xs"
+    },
+    {
+      "name": "gpu1-49971",
+      "base_url": "http://127.0.0.1:49971/v1",
+      "model": "openai/qwen4-35b-a3b-ud-iq4_xs"
+    }
+  ],
+  "key_command": "~/.local/bin/strata launch --show-key --preset qwen4-ud-iq4xs-256k",
+  "num_agents": 4,
+  "ui": { "host": "0.0.0.0", "port": 8777 },
+  "limits": {
+    "max_tokens_per_agent": 6000,
+    "timeout_s": 1500,
+    "max_loops_per_wake": 40,
+    "temperature": 0.35
+  },
+  "paths": {
+    "deliverable": "/home/kamil/llm-swarm-harness",
+    "events": "/home/kamil/free-swarm/events.jsonl",
+    "state": "/home/kamil/free-swarm/state.json",
+    "memory": "/home/kamil/free-swarm/memory"
+  },
+  "default_task": "Build from scratch a complete, working LLM swarm harness in /home/kamil/llm-swarm-harness.\n\nThe harness you write must obey these laws:\n1. No roles are hardcoded anywhere. No agent has a role, title, persona or assigned function by default.\n2. Agents are completely free: each chooses its own actions, tools, collaborators and moment to finish. A role exists ONLY if the human user explicitly prompts it at runtime.\n3. Every agent owns a private, persistent memory that is never shared with other agents.\n4. Coordination happens only through messages and a shared board. There is no leader and no fixed order.\n5. There is one shared task. The run ends when an agent calls finish() with the result.\n6. All issues, TODOs and open questions go into ISSUES.md in the repo.\n7. The harness must be able to use local OpenAI-compatible endpoints supplied via config.\n\nDeliver in the repo: README.md, SPEC.md, ISSUES.md, working Python source, a small test suite, and a git commit. Use your tools freely, talk to each other, and decide among yourselves how to split the work. No role is assigned to you."
+}

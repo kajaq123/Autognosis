@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Free Swarm — monitor</title>
+<style>
+  :root{--bg:#0e1116;--panel:#161b22;--line:#2b333d;--fg:#e6edf3;--mut:#8b949e;--acc:#4ade80;--warn:#fbbf24;--err:#f87171;--blue:#60a5fa}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  header{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  h1{font-size:18px;margin:0;letter-spacing:.5px}
+  .badge{padding:3px 10px;border:1px solid var(--line);border-radius:99px;font-size:12px;color:var(--mut)}
+  .badge.running{color:var(--acc);border-color:var(--acc)}
+  .badge.done{color:var(--blue);border-color:var(--blue)}
+  .badge.error{color:var(--err);border-color:var(--err)}
+  .wrap{padding:18px 22px;display:grid;gap:18px;grid-template-columns:1fr 1fr}
+  .full{grid-column:1/-1}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+  .panel h2{font-size:12px;text-transform:uppercase;letter-spacing:1px;color:var(--mut);margin:0 0 12px}
+  textarea{width:100%;background:#0b0f14;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:10px;font:inherit;resize:vertical}
+  textarea:focus{outline:1px solid var(--acc);border-color:var(--acc)}
+  .row{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  button{background:#1f6feb;color:#fff;border:0;border-radius:6px;padding:8px 16px;font:inherit;cursor:pointer}
+  button:hover{filter:brightness(1.15)}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--fg)}
+  button.stop{background:#b91c1c}
+  .hint{color:var(--mut);font-size:12px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .card{background:#0b0f14;border:1px solid var(--line);border-radius:8px;padding:12px}
+  .card .name{font-weight:bold;color:var(--acc)}
+  .card .kv{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-top:4px}
+  .card .kv b{color:var(--fg);font-weight:normal}
+  .feed{max-height:420px;overflow:auto;font-size:12px}
+  .ev{padding:5px 8px;border-bottom:1px solid #1d242c;display:flex;gap:10px}
+  .ev .t{color:var(--mut);white-space:nowrap}
+  .ev .a{color:var(--blue);white-space:nowrap;min-width:80px}
+  .ev .k{color:var(--warn);white-space:nowrap;min-width:110px}
+  .ev .m{color:var(--fg);word-break:break-all}
+  .ev.tool_call .k,.ev.file_write .k{color:var(--acc)}
+  .ev.run_error .k,.ev.stop_requested .k{color:var(--err)}
+  pre{margin:0;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto;font-size:12px;color:var(--fg)}
+  .files{display:flex;flex-wrap:wrap;gap:6px}
+  .files span{background:#0b0f14;border:1px solid var(--line);padding:3px 7px;border-radius:4px;font-size:11px;color:var(--mut)}
+  .mem{max-height:220px;overflow:auto;font-size:12px;color:var(--mut)}
+  .mem b{color:var(--blue)}
+</style>
+</head>
+<body>
+<header>
+  <h1>FREE SWARM / role-free monitor</h1>
+  <span id="badge" class="badge">…</span>
+  <span id="eps" class="badge">…</span>
+  <span class="hint">http://192.168.188.45:8777</span>
+</header>
+
+<div class="wrap">
+  <section class="panel full">
+    <h2>Zadanie / Task</h2>
+    <textarea id="task" rows="5" spellcheck="false"></textarea>
+    <h2 style="margin-top:12px">Role prompt (opcjonalny — TYLO gdy TY przypisujesz role)</h2>
+    <textarea id="role" rows="2" spellcheck="false" placeholder="Zostaw puste = agenci nie mają żadnych ról"></textarea>
+    <div class="row">
+      <button id="start">Start run</button>
+      <button id="stop" class="stop">Stop (cooperative)</button>
+      <button id="save" class="ghost">Zapisz zadanie</button>
+      <span id="msg" class="hint"></span>
+    </div>
+  </section>
+
+  <section class="panel full">
+    <h2>Agenci (bez ról, własna pamięć)</h2>
+    <div id="cards" class="cards"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Live events</h2>
+    <div id="feed" class="feed"></div>
+  </section>
+
+  <section class="panel">
+    <h2>ISSUES.md — issues &amp; TODO</h2>
+    <pre id="issues">(brak)</pre>
+    <h2 style="margin-top:14px">Pliki w repo</h2>
+    <div id="files" class="files"></div>
+  </section>
+
+  <section class="panel full">
+    <h2>Pamięć agentów (prywatna, ostatnie wpisy)</h2>
+    <div id="memories" class="mem"></div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let lastTask = null;
+
+function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function evmsg(e){
+  if(e.error) return e.error;
+  if(e.text) return e.text;
+  if(e.path) return e.path;
+  if(e.tool) return e.tool + ' ' + (e.args||'');
+  if(e.title) return e.title;
+  if(e.answer) return e.answer;
+  if(e.kind==='verify') return 'ok='+e.ok;
+  return e.agent||'';
+}
+
+async function post(path, body){
+  const r = await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  return r.json();
+}
+
+async function poll(){
+  try{
+    const d = await (await fetch('/api/state')).json();
+    const s = d.state || {};
+    const b = $('badge');
+    b.textContent = s.status || 'idle';
+    b.className = 'badge ' + (s.status||'');
+    $('eps').textContent = d.num_agents + ' agents / ' + (d.endpoints||[]).map(e=>e.name).join(' + ');
+
+    if (lastTask !== (s.pending_task||s.task)){
+      lastTask = s.pending_task||s.task||'';
+      if (lastTask && !$('task').value) $('task').value = lastTask;
+    }
+    if (s.pending_role_prompt && !$('role').value) $('role').value = s.pending_role_prompt;
+
+    const cards = Object.entries(d.agents||{}).map(([n,a])=>
+      `<div class="card"><div class="name">${esc(n)}</div>`+
+      `<div class="kv"><span>endpoint</span><b>${esc(a.endpoint)}</b></div>`+
+      `<div class="kv"><span>tool calls</span><b>${a.calls}</b></div>`+
+      `<div class="kv"><span>tokens</span><b>${a.tokens}</b></div></div>`).join('');
+    $('cards').innerHTML = cards || '<span class="hint">run jeszcze nie wystartował</span>';
+
+    $('feed').innerHTML = (d.events||[]).slice().reverse().map(e=>
+      `<div class="ev ${esc(e.kind)}"><span class="t">${new Date(e.ts*1000).toLocaleTimeString()}</span>`+
+      `<span class="a">${esc(e.agent||'system')}</span><span class="k">${esc(e.kind)}</span>`+
+      `<span class="m">${esc(evmsg(e))}</span></div>`).join('');
+
+    $('issues').textContent = d.issues || '(brak)';
+    $('files').innerHTML = (d.files||[]).map(f=>`<span>${esc(f)}</span>`).join('');
+    $('memories').innerHTML = Object.entries(d.memories||{}).map(([n,arr])=>
+      `<div><b>${esc(n)}</b> — ${arr.length} wpisów<br>`+
+      arr.slice(-5).map(x=>`&nbsp;&nbsp;[${esc(x.kind)}] ${esc(String(x.text).slice(0,180))}`).join('<br>')+`</div>`).join('') || '(pusto)';
+  }catch(e){ $('msg').textContent = 'poll error: '+e; }
+}
+
+$('save').onclick = async () => {
+  await post('/api/task',{task:$('task').value,role_prompt:$('role').value});
+  $('msg').textContent='zapisano';
+};
+$('start').onclick = async () => {
+  await post('/api/task',{task:$('task').value,role_prompt:$('role').value});
+  const r = await post('/api/start',{});
+  $('msg').textContent = r.ok ? 'run started' : (r.error||'error');
+};
+$('stop').onclick = async () => { await post('/api/stop',{}); $('msg').textContent='stop requested'; };
+
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>
